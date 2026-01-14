@@ -6,10 +6,10 @@
 // UGB (PostgreSQL)
 $config_ugb = [
     'host' => 'localhost',
-    'port' => '5432',
+    'port' => '5433',
     'dbname' => 'ugb_db',
-    'user' => 'mg4',
-    'password' => 'ameth200'
+    'user' => 'postgres',
+    'password' => 'fickou@03'
 ];
 
 // UAD (MySQL)
@@ -17,8 +17,8 @@ $config_uad = [
     'host' => 'localhost',
     'port' => '3306',
     'dbname' => 'uad_db',
-    'user' => 'mg4',
-    'password' => 'ameth200'
+    'user' => 'root',
+    'password' => ''
 ];
 
 function obtenirConnexionUGB() {

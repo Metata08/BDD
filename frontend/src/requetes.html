@@ -183,96 +183,104 @@
             const cards = document.querySelectorAll('.report-card');
             const ds = window.DataService;
 
-            function renderResults(queryType) {
-                container.innerHTML = '';
+            async function renderResults(queryType) {
+                container.innerHTML = '<div class="text-center py-5"><div class="spinner-border text-primary" role="status"></div><p class="mt-2 text-slate-500">Chargement des données...</p></div>';
                 let content = '';
 
-                switch (queryType) {
-                    case 'all-students':
-                        titleEl.textContent = "Registre des Étudiants (Réseau)";
-                        const students = ds.getStudents();
-                        content = `
-                            <table class="table mb-0">
-                                <thead><tr><th class="ps-5">Nom de l'Étudiant</th><th>Université / Site</th><th>Adresse</th><th>Filière d'Étude</th><th class="text-center">Prêts Cumulés</th></tr></thead>
-                                <tbody>
-                                    ${students.map(s => `
-                                        <tr>
-                                            <td class="ps-5 font-bold text-slate-900">${s.nom}</td>
-                                            <td><div class="university-badge ${s.universite === 'UGB' ? 'badge-ugb' : 'badge-uad'}">${s.universite}</div></td>
-                                            <td class="text-xs text-slate-500">${s.adresse}</td>
-                                            <td class="text-sm font-semibold">${s.specialite}</td>
-                                            <td class="text-center"><span class="badge bg-slate-100 text-slate-600 rounded-lg px-2 py-1 font-bold">${s.nbreEmprunts || 0}</span></td>
-                                        </tr>
-                                    `).join('')}
-                                </tbody>
-                            </table>
-                        `;
-                        break;
-                    case 'students-with-loans':
-                        titleEl.textContent = "Classement des Meilleurs Lecteurs";
-                        const allLoans = ds.getLoans();
-                        const studentsWithCumul = ds.getStudents().map(s => {
-                            const cumul = allLoans.filter(l => l.idEtud === s.id).length;
-                            return { ...s, cumulPrêts: cumul };
-                        }).sort((a, b) => b.cumulPrêts - a.cumulPrêts);
-
-                        content = `
-                            <table class="table mb-0">
-                                <thead><tr><th class="ps-5">Étudiant</th><th>Université</th><th class="text-center">Total Livres Empruntés</th></tr></thead>
-                                <tbody>
-                                    ${studentsWithCumul.map((s, idx) => `
-                                        <tr>
-                                            <td class="ps-5">
-                                                <div class="d-flex align-items-center gap-3">
-                                                    <span class="text-xs font-bold text-slate-400">#${idx + 1}</span>
-                                                    <span class="font-bold text-slate-900">${s.nom}</span>
-                                                </div>
-                                            </td>
-                                            <td><div class="university-badge ${s.universite === 'UGB' ? 'badge-ugb' : 'badge-uad'}">${s.universite}</div></td>
-                                            <td class="text-center"><span class="badge bg-blue-600/10 text-blue-600 rounded-lg px-3 py-1.5 font-bold">${s.cumulPrêts}</span></td>
-                                        </tr>
-                                    `).join('')}
-                                </tbody>
-                            </table>
-                        `;
-                        break;
-                    case 'active-loans':
-                        titleEl.textContent = "Livres actuellement en Circulation";
-                        const activeLoans = ds.getLoans().filter(e => !e.date_retour);
-                        content = `
-                            <table class="table mb-0">
-                                <thead><tr><th class="ps-5">Étudiant (Emprunteur)</th><th>Titre de l'Ouvrage</th><th>Lieu du Prêt</th><th>Sortie le</th></tr></thead>
-                                <tbody>
-                                    ${activeLoans.map(e => {
-                            const s = ds.getStudents().find(st => st.id === e.idEtud) || { nom: 'Inconnu' };
-                            const o = ds.getBooks().find(ov => ov.id === e.idOuv) || { titre: 'Inconnu' };
-                            return `<tr><td class="ps-5 font-bold text-slate-900">${s.nom}</td><td>${o.titre}</td><td><div class="university-badge ${e.site === 'UGB' ? 'badge-ugb' : 'badge-uad'}">${e.site}</div></td><td class="font-mono text-xs">${e.date_emprunt}</td></tr>`;
-                        }).join('')}
-                                </tbody>
-                            </table>
-                        `;
-                        break;
-                    case 'books-stats':
-                        titleEl.textContent = "Statistiques de Collection par Domaine";
-                        const books = ds.getBooks();
-                        const domains = [...new Set(books.map(o => o.domaine))];
-                        content = `<div class="p-5 row g-4">`;
-                        domains.forEach(d => {
-                            const count = books.filter(o => o.domaine === d).length;
-                            content += `
-                                <div class="col-md-4">
-                                    <div class="p-4 border border-slate-200 rounded-2xl bg-slate-50/50 shadow-sm transition-all hover:shadow-md">
-                                        <div class="text-xs text-slate-400 font-bold uppercase tracking-widest mb-1">${d}</div>
-                                        <div class="h3 font-bold text-slate-900 mb-0">${count} <span class="text-sm text-slate-400 font-medium">Ouvrages</span></div>
-                                    </div>
-                                </div>
+                try {
+                    switch (queryType) {
+                        case 'all-students':
+                            titleEl.textContent = "Registre des Étudiants (Réseau)";
+                            const students = await ds.getStudents();
+                            content = `
+                                <table class="table mb-0">
+                                    <thead><tr><th class="ps-5">Nom de l'Étudiant</th><th>Université / Site</th><th>Adresse</th><th>Filière d'Étude</th><th class="text-center">Prêts Cumulés</th></tr></thead>
+                                    <tbody>
+                                        ${students.map(s => `
+                                            <tr>
+                                                <td class="ps-5 font-bold text-slate-900">${s.nom}</td>
+                                                <td><div class="university-badge ${s.universite === 'UGB' ? 'badge-ugb' : 'badge-uad'}">${s.universite}</div></td>
+                                                <td class="text-xs text-slate-500">${s.adresse}</td>
+                                                <td class="text-sm font-semibold">${s.specialite}</td>
+                                                <td class="text-center"><span class="badge bg-slate-100 text-slate-600 rounded-lg px-2 py-1 font-bold">${s.nbreEmprunts || 0}</span></td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
                             `;
-                        });
-                        content += `</div>`;
-                        break;
+                            break;
+                        case 'students-with-loans':
+                            titleEl.textContent = "Classement des Meilleurs Lecteurs";
+                            const [allLoans, allSt] = await Promise.all([ds.getLoans(), ds.getStudents()]);
+
+                            const studentsWithCumul = allSt.map(s => {
+                                const cumul = allLoans.filter(l => l.idEtud === s.id).length;
+                                return { ...s, cumulPrêts: cumul };
+                            }).sort((a, b) => b.cumulPrêts - a.cumulPrêts);
+
+                            content = `
+                                <table class="table mb-0">
+                                    <thead><tr><th class="ps-5">Étudiant</th><th>Université</th><th class="text-center">Total Livres Empruntés</th></tr></thead>
+                                    <tbody>
+                                        ${studentsWithCumul.map((s, idx) => `
+                                            <tr>
+                                                <td class="ps-5">
+                                                    <div class="d-flex align-items-center gap-3">
+                                                        <span class="text-xs font-bold text-slate-400">#${idx + 1}</span>
+                                                        <span class="font-bold text-slate-900">${s.nom}</span>
+                                                    </div>
+                                                </td>
+                                                <td><div class="university-badge ${s.universite === 'UGB' ? 'badge-ugb' : 'badge-uad'}">${s.universite}</div></td>
+                                                <td class="text-center"><span class="badge bg-blue-600/10 text-blue-600 rounded-lg px-3 py-1.5 font-bold">${s.cumulPrêts}</span></td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            `;
+                            break;
+                        case 'active-loans':
+                            titleEl.textContent = "Livres actuellement en Circulation";
+                            const [loansList, stList, bkList] = await Promise.all([ds.getLoans(), ds.getStudents(), ds.getBooks()]);
+                            const activeLoans = loansList.filter(e => !e.date_retour);
+
+                            content = `
+                                <table class="table mb-0">
+                                    <thead><tr><th class="ps-5">Étudiant (Emprunteur)</th><th>Titre de l'Ouvrage</th><th>Lieu du Prêt</th><th>Sortie le</th></tr></thead>
+                                    <tbody>
+                                        ${activeLoans.map(e => {
+                                const s = stList.find(st => st.id === e.idEtud) || { nom: 'Inconnu' };
+                                const o = bkList.find(ov => ov.id === e.idOuv) || { titre: 'Inconnu' };
+                                return `<tr><td class="ps-5 font-bold text-slate-900">${s.nom}</td><td>${o.titre}</td><td><div class="university-badge ${e.site === 'UGB' ? 'badge-ugb' : 'badge-uad'}">${e.site}</div></td><td class="font-mono text-xs">${e.date_emprunt}</td></tr>`;
+                            }).join('')}
+                                    </tbody>
+                                </table>
+                            `;
+                            break;
+                        case 'books-stats':
+                            titleEl.textContent = "Statistiques de Collection par Domaine";
+                            const books = await ds.getBooks();
+                            const domains = [...new Set(books.map(o => o.domaine))];
+                            content = `<div class="p-5 row g-4">`;
+                            domains.forEach(d => {
+                                const count = books.filter(o => o.domaine === d).length;
+                                content += `
+                                    <div class="col-md-4">
+                                        <div class="p-4 border border-slate-200 rounded-2xl bg-slate-50/50 shadow-sm transition-all hover:shadow-md">
+                                            <div class="text-xs text-slate-400 font-bold uppercase tracking-widest mb-1">${d}</div>
+                                            <div class="h3 font-bold text-slate-900 mb-0">${count} <span class="text-sm text-slate-400 font-medium">Ouvrages</span></div>
+                                        </div>
+                                    </div>
+                                `;
+                            });
+                            content += `</div>`;
+                            break;
+                    }
+                    container.innerHTML = content;
+                    lucide.createIcons();
+                } catch (e) {
+                    console.error(e);
+                    container.innerHTML = `<div class="alert alert-danger m-4">Erreur de chargement: ${e.message}</div>`;
                 }
-                container.innerHTML = content;
-                lucide.createIcons();
             }
 
             cards.forEach(card => {

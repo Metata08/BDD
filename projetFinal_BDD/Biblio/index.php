@@ -273,20 +273,49 @@ function recupererEmpruntsEtudiant($ugb, $uad, $idEtudiant) {
 
 }
 
+// Debug Logger
+function log_debug($msg) {
+    // 1. Log to file in the script directory
+    $logfile = __DIR__ . '/debug.log';
+    file_put_contents($logfile, date('[Y-m-d H:i:s] ') . $msg . PHP_EOL, FILE_APPEND);
+    
+    // 2. Log to PHP error log (Apache logs)
+    error_log("[BiblioDebug] " . $msg);
+}
+
 function connexion($ugb, $uad, $donnees) {
-    if (!isset($donnees['id_connexion']) || !isset($donnees['nom_connexion'])) return ['error' => 'Identifiants manquants'];
+    log_debug("Connexion Attempt. Payload: " . json_encode($donnees));
+
+    if (!isset($donnees['id_connexion'])) {
+        log_debug("Error: id_connexion missing.");
+        return ['error' => 'Identifiant manquant'];
+    }
     $id = $donnees['id_connexion'];
-    $nom = $donnees['nom_connexion'];
 
-    $requete = $ugb->prepare("SELECT *, 'UGB' as site FROM EMPLOYE_ugb WHERE IdEmp = ? AND nom = ?");
-    $requete->execute([$id, $nom]);
-    if ($user = $requete->fetch(PDO::FETCH_ASSOC)) return ['success' => true, 'user' => $user];
+    // UGB Check
+    log_debug("Checking UGB for ID: " . $id);
+    $requete = $ugb->prepare("SELECT *, 'UGB' as site FROM EMPLOYE_ugb WHERE IdEmp = ?");
+    $requete->execute([$id]);
+    if ($user = $requete->fetch(PDO::FETCH_ASSOC)) {
+        log_debug("User found in UGB: " . json_encode($user));
+        return ['success' => true, 'user' => $user];
+    } else {
+        log_debug("User NOT found in UGB.");
+    }
 
-    $requete = $uad->prepare("SELECT *, 'UAD' as site FROM EMPLOYE_uad WHERE IdEmp = ? AND nom = ?");
-    $requete->execute([$id, $nom]);
-    if ($user = $requete->fetch(PDO::FETCH_ASSOC)) return ['success' => true, 'user' => $user];
+    // UAD Check
+    log_debug("Checking UAD for ID: " . $id);
+    $requete = $uad->prepare("SELECT *, 'UAD' as site FROM EMPLOYE_uad WHERE IdEmp = ?");
+    $requete->execute([$id]);
+    if ($user = $requete->fetch(PDO::FETCH_ASSOC)) {
+        log_debug("User found in UAD: " . json_encode($user));
+        return ['success' => true, 'user' => $user];
+    } else {
+        log_debug("User NOT found in UAD.");
+    }
 
-    return ['success' => false, 'error' => 'Identifiants incorrects'];
+    log_debug("Login Failed: User not found in either DB.");
+    return ['success' => false, 'error' => 'Identifiants incorrects (ID introuvable dans BD)'];
 }
 
 function recupererEmployes($ugb, $uad, $userId = null) {
