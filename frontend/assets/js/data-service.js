@@ -49,15 +49,11 @@ const DataService = {
 
     async saveStudent(student) {
         // API attend: {"id": "...", "nom": "...", "universite": "...", ...}
-        // Si ID vide => création
-        // Pour l'instant, on assume que le frontend gère la distinction ou que l'API gère l'upsert
         return await this._fetch('sauvegarder_etudiant', {}, 'POST', student);
     },
 
     async deleteStudent(id) {
         // L'API attend {"id": ..., "source_bd": "..."}
-        // Il faut récupérer l'étudiant pour connaître sa source_bd/université si on ne l'a pas
-        // Optimisation: On pourrait demander l'université en paramètre, mais pour compatibilité avec l'existant :
         const students = await this.getStudents();
         const student = students.find(s => s.id == id);
 
@@ -79,7 +75,6 @@ const DataService = {
     },
 
     async deleteBook(id) {
-        // Idem que pour étudiant, on a besoin du site
         const books = await this.getBooks();
         const book = books.find(b => b.id == id);
 
@@ -94,13 +89,6 @@ const DataService = {
     // --- LOANS ---
     async getLoans() {
         // L'API n'a pas de endpoint explicite "lister tous les prêts" dans le résumé doc
-        // Mais 'statistiques' donne des totaux. 
-        // Hypothèse: Pour l'instant on mock ou on demande clarification.
-        // D'après la doc: "etudiants_avec_emprunts" liste étudiants avec emprunts.
-        // On va essayer de simuler le retour des prêts en itérant sur les étudiants si nécessaire,
-        // ou pour l'instant retourner un tableau vide si l'API ne le supporte pas.
-        // UPDATE: Je vais simuler une liste vide pour éviter de casser le frontend, 
-        // car l'implémentation complète demanderait une évol API.
         console.warn("getLoans: Endpoint 'tous les prêts' non standardisé. Retour tableau vide.");
         return [];
     },
@@ -126,8 +114,6 @@ const DataService = {
     // --- SESSION & AUTH ---
     async login(id, universite) {
         // API: action=connexion, Body: {"id_connexion": int}
-        // Backend mis à jour pour vérifier uniquement l'ID.
-
         try {
             const intId = parseInt(id, 10);
             if (isNaN(intId)) throw new Error("L'identifiant doit être un nombre entier.");
