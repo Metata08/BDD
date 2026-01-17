@@ -1,49 +1,50 @@
 # Documentation Complète de l'API Microservice
 
-Le **Biblio** agit comme une façade unifiée pour les deux bases de données distribuées (UGB - PostgreSQL et UAD - MySQL). Il gère la transparence de la localisation et les transactions distribuées.
+Le **Coordinateur API** agit comme une façade unifiée pour les deux bases de données distribuées (UGB - PostgreSQL et UAD - MySQL). Il gère la transparence de la localisation, les transactions distribuées et les règles métier complexes.
 
 ## URL de Base
-`http://localhost:8000/Biblio/index.php`
+`http://localhost:8000/Coordinator_API/index.php`
 
 ## Tableau Récapitulatif des Endpoints
 
 ### 1. Authentification & Statistiques
-| Action | Méthode | Paramètres | Corps (JSON) | Description |
-| :--- | :---: | :--- | :--- | :--- |
-| **`connexion`** | `POST` | - | `{"id_connexion": 101, "nom_connexion": "..."}` | Authentifie un employé sur l'une des deux bases. |
-| **`statistiques`** | `GET` | - | - | Retourne les statistiques globales (Total étudiants, ouvrages, prêts). |
+| Action | Méthode | Paramètres | Corps (JSON) | Description | Sortie (Exemple JSON) |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| **`connexion`** | `POST` | - | `{"id_connexion": 101, "nom_connexion": "..."}` | Authentifie un employé sur l'une des deux bases. | `{"success": true, "user": {...}}` |
+| **`statistiques`** | `GET` | - | - | Retourne les statistiques globales (Total étudiants, ouvrages, prêts). | `{"students": {"total": 10}, "loans": {...}}` |
 
 ### 2. Gestion des Étudiants
-| Action | Méthode | Paramètres | Corps (JSON) | Description |
-| :--- | :---: | :--- | :--- | :--- |
-| **`etudiants`** | `GET` | - | - | Liste tous les étudiants (UGB + UAD) triés par nom. |
-| **`etudiants_avec_emprunts`** | `GET` | - | - | Liste uniquement les étudiants ayant au moins 1 emprunt actif. |
-| **`sauvegarder_etudiant`** | `POST` | - | `{"id": "...", "nom": "...", "universite": "UGB", ...}` | Crée ou met à jour un étudiant. ID vide = Création. |
-| **`supprimer_etudiant`** | `POST` | - | `{"id": 101, "source_bd": "UGB"}` | Supprime un étudiant. |
+| Action | Méthode | Paramètres | Corps (JSON) | Description | Sortie (Exemple JSON) |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| **`etudiants`** | `GET` | - | - | Liste tous les étudiants (UGB + UAD) triés par nom. | `[{"idetud": 1, "nom": "...", "nbreemprunts": 0}, ...]` |
+| **`etudiants_avec_emprunts`** | `GET` | - | - | Liste uniquement les étudiants ayant au moins 1 emprunt actif. | `[{"idetud": 1, "nbreemprunts": 2}, ...]` |
+| **`sauvegarder_etudiant`** | `POST` | - | `{"id": "...", "nom": "...", "universite": "UGB", ...}` | Crée ou met à jour un étudiant. | `{"success": true}` |
+| **`supprimer_etudiant`** | `POST` | - | `{"id": 101, "source_bd": "UGB"}` | Supprime un étudiant. **Interdit si nbreEmprunts > 0**. | `{"success": false, "error": "Emprunts en cours"}` |
 
 ### 3. Gestion des Ouvrages
-| Action | Méthode | Paramètres | Corps (JSON) | Description |
-| :--- | :---: | :--- | :--- | :--- |
-| **`ouvrages`** | `GET` | `id_utilisateur` (opt) | - | Liste les ouvrages. Si `id_utilisateur` est fourni, filtre selon le site de l'employé. |
-| **`sauvegarder_ouvrage`** | `POST` | - | `{"titre": "...", "site": "UAD", "stock": 10, ...}` | Crée ou met à jour un ouvrage. |
-| **`supprimer_ouvrage`** | `POST` | - | `{"id": 10, "site": "UGB"}` | Supprime un ouvrage. |
+| Action | Méthode | Paramètres | Corps (JSON) | Description | Sortie (Exemple JSON) |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| **`ouvrages`** | `GET` | `id_utilisateur` (opt) | - | Liste les ouvrages. Si `id_utilisateur` est fourni, filtre selon le site de l'employé. | `[{"idouv": 10, "titre": "...", "stock": 5}, ...]` |
+| **`sauvegarder_ouvrage`** | `POST` | - | `{"titre": "...", "site": "UAD", "stock": 10, ...}` | Crée ou met à jour un ouvrage (Titre, Auteur, Stock...). | `{"success": true}` |
+| **`supprimer_ouvrage`** | `POST` | - | `{"id": 10, "site": "UGB"}` | Supprime un ouvrage. **Interdit si emprunté (table PRET)**. | `{"success": false, "error": "Livre emprunté"}` |
 
-### 4. Gestion des Employés
-| Action | Méthode | Paramètres | Corps (JSON) | Description |
-| :--- | :---: | :--- | :--- | :--- |
-| **`employes`** | `GET` | `id_utilisateur` (opt) | - | Liste les employés. Filtrage par site si l'ID est fourni. |
-| **`sauvegarder_employe`** | `POST` | - | `{"nom": "...", "site": "UGB", "statut": "..."}` | Crée ou met à jour un employé. |
-| **`supprimer_employe`** | `POST` | - | `{"id": 102, "site": "UAD"}` | Supprime un employé. Protégé pour les Super Admins. |
+### 4. Transactions (Prêts & Retours)
+| Action | Méthode | Paramètres | Corps (JSON) | Description | Sortie (Exemple JSON) |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| **`emprunt`** | `POST` | - | `{"id_etudiant": 10, "id_ouvrage": 5}` | **Transaction Distribuée**. <br> - Vérifie limite emprunts (Max 3) <br> - Vérifie stock disponible <br> - Décrémente stock, Incrémente compteur <br> - Crée prêt avec **Date Echéance (J+7)**. | `{"success": true, "message": "..."}` |
+| **`emprunts_etudiant`** | `GET` | `id_etudiant` | - | Retourne la liste des emprunts actifs d'un étudiant. | `[{"id_ouvrage": 10, "titre": "...", "date_echeance": "..."}]` |
+| **`retour`** | `POST` | - | `{"id_etudiant": 10, "id_ouvrage": 5}` | **Transaction Distribuée Inverse**. <br> - Met à jour `date_retour` (table PRET) <br> - Décrémente compteur étudiant <br> - Incrémente stock ouvrage. | `{"success": true, "message": "..."}` |
 
-### 5. Transactions (Prêts)
-| Action | Méthode | Paramètres | Corps (JSON) | Description |
-| :--- | :---: | :--- | :--- | :--- |
-| **`emprunt`** | `POST` | - | `{"id_etudiant": 10, "id_ouvrage": 5}` | **Transaction Distribuée**. <br> 1. Vérifie l'étudiant (Local/Distant) <br> 2. Vérifie le stock livre (Local/Distant) <br> 3. Décrémente stock, Incrémente emprunts étudiant, Crée le prêt. <br> 4. Commit/Rollback sur les deux bases. |
+### 5. Gestion des Employés
+| Action | Méthode | Paramètres | Corps (JSON) | Description | Sortie (Exemple JSON) |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| **`employes`** | `GET` | `id_utilisateur` (opt) | - | Liste les employés. Filtrage par site si l'ID est fourni. | `[{"idemp": 101, "nom": "..."}]` |
+| **`sauvegarder_employe`** | `POST` | - | `{"nom": "...", "site": "UGB", ...}` | Crée ou met à jour un employé. | `{"success": true}` |
+| **`supprimer_employe`** | `POST` | - | `{"id": 102, "site": "UAD"}` | Supprime un employé. | `{"success": true}` |
 
-## Exemple de Flux (Prêt Inter-Bibliothèque)
-1.  **Frontend** envoie `POST ?action=emprunt` avec étudiant UGB (Postgres) et livre UAD (MySQL).
-2.  **API** ouvre transaction sur UGB et UAD.
-3.  **API** met à jour `ETUDIANT_ugb` (nbreEmprunts + 1).
-4.  **API** met à jour `ouvrages_uad` (stock - 1).
-5.  **API** insert dans `PRET` sur UGB (car l'étudiant est UGB).
-6.  **Succès** : `commit` sur les deux. **Erreur** : `rollback` sur les deux pour garantir la cohérence.
+## Flux de Données et Règles
+1.  **Emprunt** : `J+7` jours sont accordés par défaut. La date limite est stockée dans `date_echeance`.
+2.  **Transparence** : L'API interroge les deux bases (UGB/PostgreSQL et UAD/MySQL) et fusionne les résultats.
+3.  **Contraintes** :
+    *   Pas de suppression d'étudiant si `nbreEmprunts > 0`.
+    *   Pas de suppression d'ouvrage si présent dans `PRET` avec `date_retour` NULL.

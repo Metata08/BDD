@@ -43,11 +43,11 @@ function recupererEtudiants($ugb, $uad) {
 }
 
 function recupererEmprunteurs($ugb, $uad) {
-    // Requête UGB
+    // pour UGB
     $requete1 = $ugb->query("SELECT *, 'UGB' as source_db FROM ETUDIANT_ugb WHERE nbreEmprunts > 0");
     $etudiants1 = $requete1->fetchAll(PDO::FETCH_ASSOC);
 
-    // Requête UAD
+    // pour UAD
     $requete2 = $uad->query("SELECT *, 'UAD' as source_db FROM ETUDIANT_uad WHERE nbreEmprunts > 0");
     $etudiants2 = $requete2->fetchAll(PDO::FETCH_ASSOC);
 
@@ -65,12 +65,12 @@ function recupererEmprunteurs($ugb, $uad) {
 function determinerSiteUtilisateur($ugb, $uad, $id) {
     if (!$id) return null;
     
-    // Vérification UGB
+    // pour UGB
     $requete = $ugb->prepare("SELECT 1 FROM EMPLOYE_ugb WHERE IdEmp = ?");
     $requete->execute([$id]);
     if ($requete->fetch()) return 'UGB';
 
-    // Vérification UAD
+    // pour UAD
     $requete = $uad->prepare("SELECT 1 FROM EMPLOYE_uad WHERE IdEmp = ?");
     $requete->execute([$id]);
     if ($requete->fetch()) return 'UAD';
@@ -152,9 +152,9 @@ function effectuerEmprunt($ugb, $uad, $donnees) {
         // Maj Étudiant
         $connexionOrigine->prepare("UPDATE $tableEtudiant SET nbreEmprunts = nbreEmprunts + 1 WHERE IdEtud = ?")->execute([$idEtudiant]);
         
-        // Ajout Prêt avec Date d'échéance (J+7)
+        // Ajout Prêt avec Date d'échéance (J+7) et Site Ouvrage
         $dateEcheance = date('Y-m-d', strtotime('+7 days'));
-        $connexionOrigine->prepare("INSERT INTO PRET (IdOuv, IdEtud, date_emprunt, date_retour, date_echeance) VALUES (?, ?, CURRENT_DATE, NULL, ?)")->execute([$idOuvrage, $idEtudiant, $dateEcheance]);
+        $connexionOrigine->prepare("INSERT INTO PRET (IdOuv, IdEtud, date_emprunt, date_retour, date_echeance, site_ouvrage) VALUES (?, ?, CURRENT_DATE, NULL, ?, ?)")->execute([$idOuvrage, $idEtudiant, $dateEcheance, $lieuOuvrage]);
 
         $connexionOrigine->commit();
         if ($origine != $lieuOuvrage) $connexionOuvrage->commit();
@@ -172,7 +172,7 @@ function effectuerRetour($ugb, $uad, $donnees) {
     $idEtudiant = $donnees['id_etudiant'];
     $idOuvrage = $donnees['id_ouvrage'];
 
-    //origine de l'étudiant ?
+    // 1. Identifier l'étudiant et sa base
     $siteEtudiant = 'UGB';
     $connexionEtudiant = $ugb;
     $stmt = $ugb->prepare("SELECT * FROM ETUDIANT_ugb WHERE IdEtud = ?");
@@ -185,39 +185,33 @@ function effectuerRetour($ugb, $uad, $donnees) {
         if (!$stmt->fetch()) return ['error' => 'Étudiant introuvable'];
     }
 
-    // site de l'ouvrage ?
-    $siteOuvrage = 'UGB';
-    $connexionOuvrage = $ugb;
-    $stmt = $ugb->prepare("SELECT * FROM OUVRAGE_ugb WHERE IdOuv = ?");
-    $stmt->execute([$idOuvrage]);
-    if (!$stmt->fetch()) {
-        $siteOuvrage = 'UAD';
-        $connexionOuvrage = $uad;
-        $stmt = $uad->prepare("SELECT * FROM OUVRAGE_uad WHERE IdOuv = ?");
-        $stmt->execute([$idOuvrage]);
-        if (!$stmt->fetch()) return ['error' => 'Ouvrage introuvable'];
-    }
-
-    $tableEtudiant = ($siteEtudiant == 'UGB') ? 'ETUDIANT_ugb' : 'ETUDIANT_uad';
-    $tableOuvrage = ($siteOuvrage == 'UGB') ? 'OUVRAGE_ugb' : 'OUVRAGE_uad';
-
-    // l'emprunt existe ?
-    $stmt = $connexionEtudiant->prepare("SELECT * FROM PRET WHERE IdOuv = ? AND IdEtud = ? AND date_retour IS NULL");
+    // 2. Chercher l'emprunt ACTIF et le SITE DE L'OUVRAGE
+    $stmt = $connexionEtudiant->prepare("SELECT site_ouvrage, date_emprunt FROM PRET WHERE IdOuv = ? AND IdEtud = ? AND date_retour IS NULL");
     $stmt->execute([$idOuvrage, $idEtudiant]);
-    if (!$stmt->fetch()) return ['error' => 'Aucun emprunt actif trouvé pour cet ouvrage et cet étudiant'];
+    $pret = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    // Transaction (Inverse de l'emprunt)
+    if (!$pret) return ['error' => 'Aucun emprunt actif trouvé pour cet ouvrage et cet étudiant'];
+    
+    $siteOuvrage = $pret['site_ouvrage']; // 'UGB' ou 'UAD'
+    
+    // 3. Déterminer la connexion pour le livre
+    $connexionOuvrage = ($siteOuvrage == 'UGB') ? $ugb : $uad;
+    $tableOuvrage = ($siteOuvrage == 'UGB') ? 'OUVRAGE_ugb' : 'OUVRAGE_uad';
+    $tableEtudiant = ($siteEtudiant == 'UGB') ? 'ETUDIANT_ugb' : 'ETUDIANT_uad';
+
+    // 4. Transaction de Retour
     try {
         $connexionEtudiant->beginTransaction();
         if ($siteEtudiant != $siteOuvrage) $connexionOuvrage->beginTransaction();
 
-        // Date de retour
+        // A. Marquer comme rendu (UPDATE PRET)
+        // Note: On utilise date_emprunt pour être sûr de l'unicité si besoin, ou juste IdOuv/IdEtud/NULL
         $connexionEtudiant->prepare("UPDATE PRET SET date_retour = CURRENT_DATE WHERE IdOuv = ? AND IdEtud = ? AND date_retour IS NULL")->execute([$idOuvrage, $idEtudiant]);
         
-        // Décrémenter compteur étudiant
+        // B. Décrémenter compteur étudiant
         $connexionEtudiant->prepare("UPDATE $tableEtudiant SET nbreEmprunts = GREATEST(0, nbreEmprunts - 1) WHERE IdEtud = ?")->execute([$idEtudiant]);
         
-        // Incrémenter stock ouvrage
+        // C. Incrémenter stock ouvrage (Sur le site d'origine du livre !!)
         $connexionOuvrage->prepare("UPDATE $tableOuvrage SET stock = stock + 1 WHERE IdOuv = ?")->execute([$idOuvrage]);
 
         $connexionEtudiant->commit();
@@ -231,91 +225,86 @@ function effectuerRetour($ugb, $uad, $donnees) {
     }
 }
 
-function recupererEmpruntsEtudiant($ugb, $uad, $idEtudiant) {
-    // Chercher l'étudiant ?
-    $pdo = $ugb;
-    $exists = $ugb->query("SELECT 1 FROM ETUDIANT_ugb WHERE IdEtud = $idEtudiant")->fetch();
-    if (!$exists) {
+function recupererEmpruntsEtudiant($ugb, $uad, $idEtudiant, $site = null) {
+    // Déterminer la base cible
+    $pdo = null;
+    $targetSite = null;
+
+    if ($site === 'UGB') {
+        $pdo = $ugb;
+        $targetSite = 'UGB';
+    } elseif ($site === 'UAD') {
         $pdo = $uad;
-        $exists = $uad->query("SELECT 1 FROM ETUDIANT_uad WHERE IdEtud = $idEtudiant")->fetch();
+        $targetSite = 'UAD';
+    } else {
+        // Fallback: Chercher dans UGB puis UAD (Ancien comportement)
+        $pdo = $ugb;
+        $exists = $ugb->query("SELECT 1 FROM ETUDIANT_ugb WHERE IdEtud = $idEtudiant")->fetch();
+        $targetSite = 'UGB';
+        if (!$exists) {
+            $pdo = $uad;
+            $exists = $uad->query("SELECT 1 FROM ETUDIANT_uad WHERE IdEtud = $idEtudiant")->fetch();
+            $targetSite = 'UAD';
+        }
+        if (!$exists) return [];
     }
-    if (!$exists) return [];
-    
-    $stmt = $pdo->prepare("SELECT IdOuv, date_emprunt, date_echeance FROM PRET WHERE IdEtud = ? AND date_retour IS NULL");
+
+    $stmt = $pdo->prepare("SELECT IdOuv, date_emprunt, date_echeance, site_ouvrage FROM PRET WHERE IdEtud = ? AND date_retour IS NULL");
     $stmt->execute([$idEtudiant]);
     $prets = $stmt->fetchAll(PDO::FETCH_ASSOC);
     
     $resultat = [];
     foreach ($prets as $p) {
         $idOuv = $p['IdOuv'] ?? $p['idouv'];
-        // infos livre ?
-        $qLivre = $ugb->prepare("SELECT titre, 'UGB' as site FROM OUVRAGE_ugb WHERE IdOuv = ?");
+        $siteOuvrage = $p['site_ouvrage'] ?? $p['site_ouvrage']; // Case insensitivity safeguard if needed? PostgreSQL returns lowercase often.
+        if (!$siteOuvrage && isset($p['site_ouvrage'])) $siteOuvrage = $p['site_ouvrage']; // Postgres lower
+        
+        // determine DB to fetch book from
+        $pdoLivre = ($siteOuvrage === 'UGB') ? $ugb : $uad;
+        $tableLivre = ($siteOuvrage === 'UGB') ? 'OUVRAGE_ugb' : 'OUVRAGE_uad';
+        
+        // infos livre
+        $qLivre = $pdoLivre->prepare("SELECT titre, '$siteOuvrage' as site FROM $tableLivre WHERE IdOuv = ?");
         $qLivre->execute([$idOuv]);
         $livre = $qLivre->fetch(PDO::FETCH_ASSOC);
         
-        if (!$livre) {
-            $qLivre = $uad->prepare("SELECT titre, 'UAD' as site FROM OUVRAGE_uad WHERE IdOuv = ?");
-            $qLivre->execute([$idOuv]);
-            $livre = $qLivre->fetch(PDO::FETCH_ASSOC);
-        }
-
         if ($livre) {
             $resultat[] = [
                 'id_ouvrage' => $idOuv,
                 'titre' => $livre['titre'],
                 'site_ouvrage' => $livre['site'],
                 'date_emprunt' => $p['date_emprunt'],
-                'date_echeance' => $p['date_echeance'] ?? $p['date_echeance'] // Handle potential case if needed
+                'date_echeance' => $p['date_echeance'] ?? $p['date_echeance'] 
+            ];
+        } else {
+             // Fallback or Error handling: Book not found in its claimed site
+             $resultat[] = [
+                'id_ouvrage' => $idOuv,
+                'titre' => "Inconnu (ID: $idOuv)",
+                'site_ouvrage' => $siteOuvrage,
+                'date_emprunt' => $p['date_emprunt'],
+                'date_echeance' => $p['date_echeance']
             ];
         }
     }
     return $resultat;
-
 }
 
-// Debug Logger
-function log_debug($msg) {
-    // 1. Log to file in the script directory
-    $logfile = __DIR__ . '/debug.log';
-    file_put_contents($logfile, date('[Y-m-d H:i:s] ') . $msg . PHP_EOL, FILE_APPEND);
-    
-    // 2. Log to PHP error log (Apache logs)
-    error_log("[BiblioDebug] " . $msg);
-}
 
 function connexion($ugb, $uad, $donnees) {
-    log_debug("Connexion Attempt. Payload: " . json_encode($donnees));
-
-    if (!isset($donnees['id_connexion'])) {
-        log_debug("Error: id_connexion missing.");
-        return ['error' => 'Identifiant manquant'];
-    }
+    if (!isset($donnees['id_connexion']) || !isset($donnees['nom_connexion'])) return ['error' => 'Identifiants manquants'];
     $id = $donnees['id_connexion'];
+    $nom = $donnees['nom_connexion'];
 
-    // UGB Check
-    log_debug("Checking UGB for ID: " . $id);
-    $requete = $ugb->prepare("SELECT *, 'UGB' as site FROM EMPLOYE_ugb WHERE IdEmp = ?");
-    $requete->execute([$id]);
-    if ($user = $requete->fetch(PDO::FETCH_ASSOC)) {
-        log_debug("User found in UGB: " . json_encode($user));
-        return ['success' => true, 'user' => $user];
-    } else {
-        log_debug("User NOT found in UGB.");
-    }
+    $requete = $ugb->prepare("SELECT *, 'UGB' as site FROM EMPLOYE_ugb WHERE IdEmp = ? AND nom = ?");
+    $requete->execute([$id, $nom]);
+    if ($user = $requete->fetch(PDO::FETCH_ASSOC)) return ['success' => true, 'user' => $user];
 
-    // UAD Check
-    log_debug("Checking UAD for ID: " . $id);
-    $requete = $uad->prepare("SELECT *, 'UAD' as site FROM EMPLOYE_uad WHERE IdEmp = ?");
-    $requete->execute([$id]);
-    if ($user = $requete->fetch(PDO::FETCH_ASSOC)) {
-        log_debug("User found in UAD: " . json_encode($user));
-        return ['success' => true, 'user' => $user];
-    } else {
-        log_debug("User NOT found in UAD.");
-    }
+    $requete = $uad->prepare("SELECT *, 'UAD' as site FROM EMPLOYE_uad WHERE IdEmp = ? AND nom = ?");
+    $requete->execute([$id, $nom]);
+    if ($user = $requete->fetch(PDO::FETCH_ASSOC)) return ['success' => true, 'user' => $user];
 
-    log_debug("Login Failed: User not found in either DB.");
-    return ['success' => false, 'error' => 'Identifiants incorrects (ID introuvable dans BD)'];
+    return ['success' => false, 'error' => 'Identifiants incorrects'];
 }
 
 function recupererEmployes($ugb, $uad, $userId = null) {
@@ -437,7 +426,7 @@ function supprimerEmploye($ugb, $uad, $donnees) {
     $site = $donnees['site'];
     $id = $donnees['id'];
 
-    if (($site === 'UGB' && $id == 101) || ($site === 'UAD' && $id == 201)) {
+    if (($site === 'UGB' && $id == 1) || ($site === 'UAD' && $id == 1)) {
         return ['success' => false, 'error' => 'Action interdite : Impossible de supprimer l\'Administrateur Principal.'];
     }
 
@@ -496,7 +485,8 @@ if ($method === 'GET') {
         echo json_encode(recupererEmployes($pdo_ugb, $pdo_uad, $idUtilisateur));
     } elseif ($action === 'emprunts_etudiant') {
         $id = isset($_GET['id_etudiant']) ? $_GET['id_etudiant'] : 0;
-        echo json_encode(recupererEmpruntsEtudiant($pdo_ugb, $pdo_uad, $id));
+        $site = isset($_GET['site']) ? $_GET['site'] : null;
+        echo json_encode(recupererEmpruntsEtudiant($pdo_ugb, $pdo_uad, $id, $site));
     } else {
         echo json_encode(['message' => 'L\'API est opérationnelle']);
     }

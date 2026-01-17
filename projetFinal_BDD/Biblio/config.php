@@ -1,15 +1,13 @@
 <?php
-// Configuration des Connexions aux BD
-
-// A modifier en fonction de votre configuration
+// Configuration des Connexions aux Bases de Données
 
 // UGB (PostgreSQL)
 $config_ugb = [
     'host' => 'localhost',
-    'port' => '5433',
+    'port' => '5432',
     'dbname' => 'ugb_db',
-    'user' => 'postgres',
-    'password' => 'fickou@03'
+    'user' => 'mg4',
+    'password' => 'ameth200'
 ];
 
 // UAD (MySQL)
@@ -17,8 +15,8 @@ $config_uad = [
     'host' => 'localhost',
     'port' => '3306',
     'dbname' => 'uad_db',
-    'user' => 'root',
-    'password' => ''
+    'user' => 'mg4',
+    'password' => 'ameth200'
 ];
 
 function obtenirConnexionUGB() {
