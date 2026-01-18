@@ -104,28 +104,51 @@ function effectuerEmprunt($ugb, $uad, $donnees) {
     if (!isset($donnees['id_etudiant']) || !isset($donnees['id_ouvrage'])) return ['error' => 'Arguments manquants'];
     $idEtudiant = $donnees['id_etudiant'];
     $idOuvrage = $donnees['id_ouvrage'];
+    $origineInput = isset($donnees['universite_etudiant']) ? $donnees['universite_etudiant'] : null;
     
-    //l'origine de l'étudiant ?
-    $requete = $ugb->prepare("SELECT * FROM ETUDIANT_ugb WHERE IdEtud = ?");
-    $requete->execute([$idEtudiant]);
-    $etudiant = $requete->fetch(PDO::FETCH_ASSOC);
-    $origine = 'UGB';
-    
-    if (!$etudiant) {
+    // Identifier l'étudiant de manière déterministe
+    $etudiant = null;
+    $origine = null;
+
+    if ($origineInput === 'UGB') {
+        $requete = $ugb->prepare("SELECT * FROM ETUDIANT_ugb WHERE IdEtud = ?");
+        $requete->execute([$idEtudiant]);
+        $etudiant = $requete->fetch(PDO::FETCH_ASSOC);
+        $origine = 'UGB';
+    } elseif ($origineInput === 'UAD') {
         $requete = $uad->prepare("SELECT * FROM ETUDIANT_uad WHERE IdEtud = ?");
         $requete->execute([$idEtudiant]);
         $etudiant = $requete->fetch(PDO::FETCH_ASSOC);
         $origine = 'UAD';
+    } else {
+        // Fallback (Discovery) if frontend didn't send it or legacy call
+        $requete = $ugb->prepare("SELECT * FROM ETUDIANT_ugb WHERE IdEtud = ?");
+        $requete->execute([$idEtudiant]);
+        $etudiant = $requete->fetch(PDO::FETCH_ASSOC);
+        $origine = 'UGB';
+        
+        if (!$etudiant) {
+            $requete = $uad->prepare("SELECT * FROM ETUDIANT_uad WHERE IdEtud = ?");
+            $requete->execute([$idEtudiant]);
+            $etudiant = $requete->fetch(PDO::FETCH_ASSOC);
+            $origine = 'UAD';
+        }
     }
 
     if (!$etudiant) return ['error' => 'Étudiant introuvable'];
-    if ($etudiant['nbreemprunts'] >= 3) return ['error' => 'Limite d\'emprunts atteinte (Max 3)'];
+    
+    // Case-insensitive key check
+    $nbre = isset($etudiant['nbreEmprunts']) ? $etudiant['nbreEmprunts'] : (isset($etudiant['nbreemprunts']) ? $etudiant['nbreemprunts'] : 0);
+    
+    if ($nbre >= 3) return ['error' => 'Limite d\'emprunts atteinte (Max 3)'];
 
     //  site du livre ?
     $requete = $ugb->prepare("SELECT * FROM OUVRAGE_ugb WHERE IdOuv = ?");
     $requete->execute([$idOuvrage]);
     $ouvrage = $requete->fetch(PDO::FETCH_ASSOC);
     $lieuOuvrage = 'UGB';
+    $connexionOuvrage = $ugb;
+    $tableOuvrage = 'OUVRAGE_ugb';
 
     if (!$ouvrage) {
         $requete = $uad->prepare("SELECT * FROM OUVRAGE_uad WHERE IdOuv = ?");
@@ -290,21 +313,73 @@ function recupererEmpruntsEtudiant($ugb, $uad, $idEtudiant, $site = null) {
     return $resultat;
 }
 
+function recupererAuteurs($ugb, $uad) {
+    // Table AUTEUR is replicated. Try UGB first.
+    try {
+        $req = $ugb->query("SELECT IdAut as id, nom_auteur as nom FROM AUTEUR");
+        return $req->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Exception $e) {
+        // Fallback to UAD
+        $req = $uad->query("SELECT IdAut as id, nom_auteur as nom FROM AUTEUR");
+        return $req->fetchAll(PDO::FETCH_ASSOC);
+    }
+}
+
+function recupererTousLesPrets($ugb, $uad) {
+    // 1. UGB Loans
+    $req1 = $ugb->query("SELECT IdOuv as idOuv, idetud as idEtud, date_emprunt, date_retour, date_echeance, site_ouvrage as site FROM PRET");
+    $prets1 = $req1->fetchAll(PDO::FETCH_ASSOC);
+
+    // 2. UAD Loans
+    $req2 = $uad->query("SELECT IdOuv as idOuv, IdEtud as idEtud, date_emprunt, date_retour, date_echeance, site_ouvrage as site FROM PRET");
+    $prets2 = $req2->fetchAll(PDO::FETCH_ASSOC);
+
+    // 3. Merge
+    // Note: Since loans are on specific DBs, just merging is fine.
+    return array_merge($prets1, $prets2);
+}
+
 
 function connexion($ugb, $uad, $donnees) {
     if (!isset($donnees['id_connexion']) || !isset($donnees['nom_connexion'])) return ['error' => 'Identifiants manquants'];
     $id = $donnees['id_connexion'];
     $nom = $donnees['nom_connexion'];
 
-    $requete = $ugb->prepare("SELECT *, 'UGB' as site FROM EMPLOYE_ugb WHERE IdEmp = ? AND nom = ?");
+    $requete = $ugb->prepare("SELECT *, 'UGB' as site FROM EMPLOYE_ugb WHERE IdEmp = ? AND Bibliotheque = ?");
     $requete->execute([$id, $nom]);
     if ($user = $requete->fetch(PDO::FETCH_ASSOC)) return ['success' => true, 'user' => $user];
 
-    $requete = $uad->prepare("SELECT *, 'UAD' as site FROM EMPLOYE_uad WHERE IdEmp = ? AND nom = ?");
+    $requete = $uad->prepare("SELECT *, 'UAD' as site FROM EMPLOYE_uad WHERE IdEmp = ? AND Bibliotheque = ?");
     $requete->execute([$id, $nom]);
     if ($user = $requete->fetch(PDO::FETCH_ASSOC)) return ['success' => true, 'user' => $user];
 
-    return ['success' => false, 'error' => 'Identifiants incorrects'];
+    // Debugging failure
+    $debugInfo = [];
+    
+    // Check UGB
+    try {
+        $stmt = $ugb->prepare("SELECT * FROM EMPLOYE_ugb WHERE IdEmp = ?");
+        $stmt->execute([$id]);
+        $res = $stmt->fetch(PDO::FETCH_ASSOC);
+        $debugInfo['UGB_ID_CHECK'] = $res ? "Found: " . json_encode($res) : "Not Found";
+        $debugInfo['UGB_COUNT'] = $ugb->query("SELECT COUNT(*) FROM EMPLOYE_ugb")->fetchColumn();
+    } catch (Exception $e) { $debugInfo['UGB_ERR'] = $e->getMessage(); }
+
+    // Check UAD
+    try {
+        $stmt = $uad->prepare("SELECT * FROM EMPLOYE_uad WHERE IdEmp = ?");
+        $stmt->execute([$id]);
+        $res = $stmt->fetch(PDO::FETCH_ASSOC);
+        $debugInfo['UAD_ID_CHECK'] = $res ? "Found: " . json_encode($res) : "Not Found";
+        $debugInfo['UAD_COUNT'] = $uad->query("SELECT COUNT(*) FROM EMPLOYE_uad")->fetchColumn();
+    } catch (Exception $e) { $debugInfo['UAD_ERR'] = $e->getMessage(); }
+
+    return [
+        'success' => false, 
+        'error' => 'Identifiant ou Université incorrects', // Keep standard message prefix
+        'debug' => $debugInfo,
+        'params_received' => ['id' => $id, 'biblio' => $nom]
+    ];
 }
 
 function recupererEmployes($ugb, $uad, $userId = null) {
@@ -479,6 +554,8 @@ if ($method === 'GET') {
         echo json_encode(recupererEmprunteurs($pdo_ugb, $pdo_uad));
     } elseif ($action === 'ouvrages') {
         echo json_encode(recupererOuvrages($pdo_ugb, $pdo_uad, $idUtilisateur));
+    } elseif ($action === 'auteurs') {
+        echo json_encode(recupererAuteurs($pdo_ugb, $pdo_uad));
     } elseif ($action === 'statistiques') {
         echo json_encode(recupererStatsGlobales($pdo_ugb, $pdo_uad));
     } elseif ($action === 'employes') {
@@ -487,6 +564,8 @@ if ($method === 'GET') {
         $id = isset($_GET['id_etudiant']) ? $_GET['id_etudiant'] : 0;
         $site = isset($_GET['site']) ? $_GET['site'] : null;
         echo json_encode(recupererEmpruntsEtudiant($pdo_ugb, $pdo_uad, $id, $site));
+    } elseif ($action === 'emprunts') {
+        echo json_encode(recupererTousLesPrets($pdo_ugb, $pdo_uad));
     } else {
         echo json_encode(['message' => 'L\'API est opérationnelle']);
     }

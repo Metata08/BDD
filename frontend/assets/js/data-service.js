@@ -44,7 +44,17 @@ const DataService = {
     // --- STUDENTS ---
     async getStudents() {
         // L'API retourne la liste des étudiants
-        return await this._fetch('etudiants');
+        const raw = await this._fetch('etudiants');
+        // Normalisation: .id (from IdEtud/idetud), .nom (nom), etc.
+        return raw.map(s => ({
+            ...s,
+            id: s.IdEtud || s.idetud || s.id,
+            nom: s.nom || s.Nom,
+            universite: s.universite || s.Universite || s.source_db,
+            specialite: s.specialite || s.Specialite,
+            adresse: s.adresse || s.Adresse,
+            nbreEmprunts: s.nbreEmprunts || s.nbreemprunts || 0
+        }));
     },
 
     async saveStudent(student) {
@@ -66,8 +76,17 @@ const DataService = {
     },
 
     // --- BOOKS ---
+    async getAuthors() {
+        return await this._fetch('auteurs');
+    },
+
     async getBooks() {
-        return await this._fetch('ouvrages');
+        const raw = await this._fetch('ouvrages');
+        return raw.map(b => ({
+            ...b,
+            id: b.IdOuv || b.idouv || b.id,
+            titre: b.titre || b.Titre
+        }));
     },
 
     async saveBook(book) {
@@ -88,22 +107,32 @@ const DataService = {
 
     // --- LOANS ---
     async getLoans() {
-        // L'API n'a pas de endpoint explicite "lister tous les prêts" dans le résumé doc
-        console.warn("getLoans: Endpoint 'tous les prêts' non standardisé. Retour tableau vide.");
-        return [];
+        // Return raw loans. Dashboard does the joining with students/books.
+        const raw = await this._fetch('emprunts');
+        return raw.map(l => ({
+            ...l,
+            idEtud: l.idEtud || l.IdEtud || l.idetud,
+            idOuv: l.idOuv || l.IdOuv || l.idouv,
+            site: l.site || l.site_ouvrage,
+            univEtud: l.univ_etudiant
+        }));
     },
 
     async addLoan(loan) {
-        // API: {"id_etudiant": 10, "id_ouvrage": 5}
+        // API: {"id_etudiant": 10, "id_ouvrage": 5, "universite_etudiant": "UGB"}
         return await this._fetch('emprunt', {}, 'POST', {
             id_etudiant: loan.idEtud,
-            id_ouvrage: loan.idOuv
+            id_ouvrage: loan.idOuv,
+            universite_etudiant: loan.universite,
+            date_emprunt: loan.date_emprunt
         });
     },
 
     async returnLoan(loanIdEtud, loanIdOuv) {
-        console.warn("returnLoan: Transaction de retour non documentée dans l'API. Ignoré.");
-        return null;
+        return await this._fetch('retour', {}, 'POST', {
+            id_etudiant: loanIdEtud,
+            id_ouvrage: loanIdOuv
+        });
     },
 
     // --- EMPLOYEES ---
@@ -113,18 +142,19 @@ const DataService = {
 
     // --- SESSION & AUTH ---
     async login(id, universite) {
-        // API: action=connexion, Body: {"id_connexion": int}
+        // API: action=connexion, Body: {"id_connexion": int, "nom_connexion": string}
         try {
             const intId = parseInt(id, 10);
             if (isNaN(intId)) throw new Error("L'identifiant doit être un nombre entier.");
 
-            // Connexion directe
+            // Connexion avec ID et UNIVERSITE (passée comme nom_connexion)
             const response = await this._fetch('connexion', {}, 'POST', {
-                id_connexion: intId
+                id_connexion: intId,
+                nom_connexion: universite
             });
 
             if (response.error) {
-                throw new Error("Identifiant inconnu.");
+                throw new Error("Identifiant ou Université incorrects.");
             }
 
             if (!response.user) {

@@ -110,22 +110,31 @@
             });
         });
         document.querySelector('[data-univ="UGB"]').click();
-        document.getElementById('registerForm').addEventListener('submit', function (e) {
+        document.getElementById('registerForm').addEventListener('submit', async function (e) {
             e.preventDefault();
             const nom = this.querySelectorAll('input')[0].value;
             const specialite = this.querySelectorAll('input')[1].value;
 
             // Simulation de création et login auto
             const ds = window.DataService;
-            const newStudent = ds.saveStudent({
-                nom: nom,
-                specialite: specialite,
-                universite: selectedUniv,
-                adresse: 'Non spécifiée'
-            });
+            try {
+                const newStudent = await ds.saveStudent({
+                    nom: nom,
+                    specialite: specialite,
+                    universite: selectedUniv,
+                    adresse: 'Non spécifiée'
+                });
 
-            ds.login(newStudent.id, selectedUniv);
-            window.location.href = 'dashboard.html';
+                if (newStudent && newStudent.id) {
+                    await ds.login(newStudent.id, selectedUniv);
+                    window.location.href = 'dashboard.html';
+                } else {
+                    alert("Erreur lors de l'inscription");
+                }
+            } catch (error) {
+                console.error(error);
+                alert("Erreur: " + error.message);
+            }
         });
     </script>
 </body>

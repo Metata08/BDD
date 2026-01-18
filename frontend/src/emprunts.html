@@ -204,8 +204,9 @@
                     currentLoans = await window.DataService.getLoans();
 
                     const filtered = currentLoans.filter(l => {
-                        const s = getStudent(l.idEtud);
-                        return univ === 'ALL' || s.universite === univ;
+                        // "un ouvrage emprunté dans une bibliothèque est rendu dans la même bibliothèque"
+                        // -> We filter by the SITE of the loan (where the book belongs/was borrowed)
+                        return univ === 'ALL' || l.site === univ;
                     });
 
                     if (filtered.length === 0) {
@@ -214,13 +215,12 @@
                     }
 
                     tableBody.innerHTML = filtered.map(l => {
-                        const s = getStudent(l.idEtud);
+                        const s = getStudent(l.idEtud, l.univEtud);
                         const o = getOuvrage(l.idOuv);
                         return `
                             <tr>
                                 <td class="ps-5">
                                     <div class="font-bold text-slate-900">${s.nom}</div>
-                                    <div class="text-xs text-slate-500 font-mono">${l.idEtud}</div>
                                 </td>
                                 <td>
                                     <div class="font-semibold text-slate-800">${o.titre}</div>
@@ -230,11 +230,9 @@
                                 </td>
                                 <td><span class="text-sm font-medium text-slate-600">${l.date_emprunt}</span></td>
                                 <td>
-                                    <div class="d-flex align-items-center gap-2">
                                         <div class="university-badge ${s.universite === 'UGB' ? 'badge-ugb' : 'badge-uad'}" style="padding: 2px 8px; font-size: 10px;">${s.universite}</div>
-                                        <i data-lucide="trending-up" style="width:12px; transform: rotate(90deg);" class="text-slate-300"></i>
-                                        <div class="university-badge ${l.site === 'UGB' ? 'badge-ugb' : 'badge-uad'}" style="padding: 2px 8px; font-size: 10px;">${l.site}</div>
-                                    </div>
+                                        <i data-lucide="arrow-right" style="width:12px;" class="text-slate-300"></i>
+                                        <div class="university-badge ${o.site === 'UGB' ? 'badge-ugb' : 'badge-uad'}" style="padding: 2px 8px; font-size: 10px;">${o.site}</div>
                                 </td>
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
@@ -297,7 +295,18 @@
                 try {
                     btn.disabled = true;
                     btn.textContent = "Validation...";
-                    await window.DataService.addLoan({ idEtud, idOuv, date_emprunt });
+
+                    // Look up student to get their University (avoid ID collision)
+                    const student = currentStudents.find(s => s.id == idEtud);
+                    if (!student) throw new Error("Étudiant introuvable");
+
+                    await window.DataService.addLoan({
+                        idEtud,
+                        idOuv,
+                        date_emprunt,
+                        universite: student.universite
+                    });
+
                     showToast("Prêt enregistré avec succès.");
                     bootstrap.Modal.getInstance(document.getElementById('loanModal')).hide();
                     await renderTable();
